@@ -669,7 +669,7 @@ export default function ProgressTable({
             <button
               type="button"
               onClick={onOpenAddModal}
-              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-[#1eed6a] hover:bg-[#d41922] text-white rounded-lg font-bold text-[11px] shadow-2xs transition-all cursor-pointer shrink-0"
+              className="inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 bg-[#ED1E28] hover:bg-[#d41922] text-white rounded-lg font-bold text-[11px] shadow-2xs transition-all cursor-pointer shrink-0"
             >
               <Plus size={13} />
               <span>Tambah Target</span>
