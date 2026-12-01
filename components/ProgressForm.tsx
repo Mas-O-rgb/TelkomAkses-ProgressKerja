@@ -9,6 +9,8 @@ import { Loader2, Plus, X } from 'lucide-react';
 import type { Task } from '@/components/ProgressTable';
 // Mengimpor daftar PIC bawaan sebagai fallback pilihan PIC
 import { DAFTAR_PIC } from '@/utils/helpers';
+// Mengimpor helper kompresi & upload file evidence ke Google Drive via Apps Script
+import { uploadEvidenceViaAppsScript } from '@/lib/uploadEvidenceAppsScript';
 
 // ==================== TIPE DATA & KONSTANTA ====================
 
@@ -28,7 +30,7 @@ export interface TargetFormData {
   pic: string;
   // Catatan atau keterangan tambahan (opsional)
   keterangan: string;
-  // File dokumen baru atau URL dokumen yang sudah ada
+  // File dokumen baru (File) atau URL Google Drive yang sudah ada (string / null)
   dokumen: File | string | null;
 }
 
@@ -40,11 +42,11 @@ interface ProgressFormProps {
   setFormData: React.Dispatch<React.SetStateAction<TargetFormData>>;
   // Data target yang sedang diedit (null jika sedang menambah target baru)
   currentTask: Task | null;
-  // Handler submit formulir ke induk/database
-  onSubmit: (e: React.FormEvent) => void;
+  // Handler submit formulir ke induk/database setelah dokumen diproses
+  onSubmit: (e: React.FormEvent, resolvedDokumen?: string | null) => void | Promise<void>;
   // Handler mereset formulir kembali ke nilai awal
   onReset: () => void;
-  // Status proses penyimpanan data (menonaktifkan tombol saat submit)
+  // Status proses penyimpanan data dari induk (menonaktifkan tombol saat submit)
   loading: boolean;
   // Penanda apakah pengguna memiliki hak akses admin
   isAdmin?: boolean;
@@ -69,7 +71,7 @@ const FIELD_INPUT_CLASS =
 
 /**
  * Komponen modal formulir tambah dan edit target khusus admin,
- * mendukung kontrol buka/tutup dari luar maupun internal serta unggah dokumen opsional.
+ * mendukung kontrol buka/tutup dari luar maupun internal serta unggah evidence ke Google Drive.
  */
 export default function ProgressForm({
   formData,
@@ -88,8 +90,15 @@ export default function ProgressForm({
 
   // State internal buka/tutup modal jika tidak dikontrol penuh dari luar
   const [internalIsOpen, setInternalIsOpen] = useState(false);
+  // Menandakan proses unggah file evidence ke Google Drive sedang berjalan
+  const [uploadingEvidence, setUploadingEvidence] = useState(false);
+  // Menyimpan pesan error jika unggah file ke Google Drive gagal
+  const [uploadError, setUploadError] = useState('');
   // Ref untuk melacak apakah proses submit baru saja selesai
   const wasSubmittingRef = useRef(false);
+
+  // Menggabungkan status loading dari proses upload Drive maupun proses simpan data induk
+  const isBusy = loading || uploadingEvidence;
 
   // Menentukan status modal aktif (prioritas state dari parent jika tersedia)
   const isModalOpen = externalIsOpen !== undefined ? externalIsOpen : internalIsOpen;
@@ -100,12 +109,14 @@ export default function ProgressForm({
   const daftarPicTersedia =
     picOptions && picOptions.length > 0 ? picOptions : DAFTAR_PIC;
 
-  // Menentukan label tombol submit sesuai status loading dan mode tambah/edit
-  const submitButtonLabel = loading
-    ? 'Menyimpan Data...'
-    : currentTask
-      ? 'Update Target'
-      : 'Tambah Target';
+  // Menentukan label tombol submit sesuai status upload/loading dan mode tambah/edit
+  const submitButtonLabel = uploadingEvidence
+    ? 'Mengunggah ke Drive...'
+    : loading
+      ? 'Menyimpan Data...'
+      : currentTask
+        ? 'Update Target'
+        : 'Tambah Target';
 
   // --- EFEK SAMPING ---
 
@@ -136,11 +147,57 @@ export default function ProgressForm({
   // Menyembunyikan seluruh komponen jika bukan tampilan admin
   if (!isAdmin) return null;
 
-  // Menutup modal dan mereset nilai form selama tidak sedang proses simpan
+  // Menutup modal dan mereset nilai form selama tidak sedang proses simpan/upload
   const handleCloseModal = () => {
-    if (loading) return;
+    if (isBusy) return;
+    setUploadError('');
     setModalOpen(false);
     onReset();
+  };
+
+  // Mengunggah file evidence ke Google Drive terlebih dahulu (jika user memilih File baru),
+  // lalu meneruskan URL Google Drive ke formData dan handler onSubmit milik induk
+  const handleFormSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isBusy) return;
+
+    setUploadError('');
+
+    let resolvedDokumen: string | null =
+      typeof formData.dokumen === 'string' ? formData.dokumen : null;
+
+    // Jika pengguna memilih file baru pada input dokumen, upload ke Google Drive via Apps Script
+    if (formData.dokumen instanceof File) {
+      setUploadingEvidence(true);
+      try {
+        // Mengirim file beserta nama PIC ke Google Apps Script agar masuk ke subfolder PIC
+        const driveUrl = await uploadEvidenceViaAppsScript(
+          formData.dokumen,
+          undefined,
+          formData.pic
+        );
+
+        resolvedDokumen = driveUrl;
+
+        // Memperbarui formData.dokumen menjadi string URL Drive agar konsisten di state form
+        setFormData((prev) => ({
+          ...prev,
+          dokumen: driveUrl,
+        }));
+      } catch (err: unknown) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : 'Gagal mengunggah dokumen evidence ke Google Drive.';
+        setUploadError(message);
+        setUploadingEvidence(false);
+        return;
+      }
+      setUploadingEvidence(false);
+    }
+
+    // Meneruskan submit ke handler induk (sertakan resolvedDokumen agar langsung bisa dipakai)
+    await onSubmit(e, resolvedDokumen);
   };
 
   // --- RENDER UTAMA ---
@@ -180,7 +237,7 @@ export default function ProgressForm({
               <button
                 type="button"
                 onClick={handleCloseModal}
-                disabled={loading}
+                disabled={isBusy}
                 aria-label="Tutup form"
                 className="p-1 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-lg cursor-pointer disabled:opacity-50"
               >
@@ -189,7 +246,7 @@ export default function ProgressForm({
             </div>
 
             {/* Formulir utama input data target */}
-            <form onSubmit={onSubmit} className="space-y-4 overflow-y-auto pr-1">
+            <form onSubmit={handleFormSubmit} className="space-y-4 overflow-y-auto pr-1">
               {/* Baris 1: Kategori, Rincian Target, Waktu Mulai, dan Due Date */}
               <div className="grid grid-cols-1 sm:grid-cols-4 lg:grid-cols-2 gap-4">
                 {/* Input kategori target */}
@@ -304,7 +361,7 @@ export default function ProgressForm({
                   />
                 </div>
 
-                {/* Input unggah file dokumen pendukung */}
+                {/* Input unggah file dokumen evidence ke Google Drive */}
                 <div>
                   <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
                     Dokumen{' '}
@@ -314,20 +371,37 @@ export default function ProgressForm({
                   </label>
                   <input
                     type="file"
-                    onChange={(e) =>
-                      setFormData({ ...formData, dokumen: e.target.files?.[0] || null })
-                    }
+                    onChange={(e) => {
+                      setUploadError('');
+                      setFormData({ ...formData, dokumen: e.target.files?.[0] || null });
+                    }}
                     className="w-full px-2 py-1.5 bg-white border border-slate-300 rounded-lg text-xs text-slate-600 file:mr-2 file:py-1 file:px-2 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-[#ED1E28] file:text-white hover:file:bg-[#d41922] cursor-pointer"
                   />
+                  {/* Menampilkan tautan Google Drive jika dokumen sudah berupa URL */}
+                  {typeof formData.dokumen === 'string' && formData.dokumen && (
+                    <a
+                      href={formData.dokumen}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-block mt-1 text-[11px] font-medium text-[#ED1E28] hover:underline truncate max-w-full"
+                    >
+                      Lihat dokumen di Google Drive
+                    </a>
+                  )}
                 </div>
               </div>
+
+              {/* Menampilkan pesan error jika upload ke Google Drive gagal */}
+              {uploadError && (
+                <p className="text-xs font-medium text-[#ED1E28]">{uploadError}</p>
+              )}
 
               {/* Footer formulir: tombol batal dan tombol simpan/update */}
               <div className="flex justify-end gap-2 pt-2 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={handleCloseModal}
-                  disabled={loading}
+                  disabled={isBusy}
                   className="px-4 py-2 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-bold cursor-pointer transition-all disabled:opacity-50"
                 >
                   Batal
@@ -335,10 +409,10 @@ export default function ProgressForm({
                 <button
                   type="submit"
                   onMouseDown={(e) => e.preventDefault()}
-                  disabled={loading}
+                  disabled={isBusy}
                   className="inline-flex items-center gap-2 px-4 py-2 bg-[#ED1E28] hover:bg-[#d41922] disabled:bg-slate-400 text-white rounded-lg text-xs font-bold cursor-pointer disabled:cursor-not-allowed transition-all shadow-sm"
                 >
-                  {loading && <Loader2 size={14} className="animate-spin" />}
+                  {isBusy && <Loader2 size={14} className="animate-spin" />}
                   {submitButtonLabel}
                 </button>
               </div>

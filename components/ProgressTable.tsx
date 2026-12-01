@@ -20,6 +20,8 @@ import {
 import JSZip from 'jszip';
 // Mengimpor daftar PIC bawaan dan helper penentuan gaya badge status
 import { DAFTAR_PIC, getStatusInfo } from '@/utils/helpers';
+// Mengimpor helper upload evidence ke Google Drive via Apps Script beserta tipe File
+import { uploadEvidenceViaAppsScript } from '@/lib/uploadEvidenceAppsScript';
 
 import { getCategoryTheme } from '@/utils/helpers';
 
@@ -59,6 +61,8 @@ interface PreviewDocumentItem {
   uploader: string;
   // Waktu unggah file
   time: string;
+  // Nama file asli (opsional, untuk entri baru atau URL yang memuat nama file)
+  fileName?: string;
 }
 
 // Mendefinisikan props komponen ProgressTable
@@ -120,7 +124,53 @@ const EMPTY_EDIT_FORM: Task = {
   fileDokumen: null,
 };
 
-// ==================== HELPER MURNI ====================
+// ==================== HELPER ====================
+
+// Mengambil nama file yang mudah dibaca untuk label tab pratinjau dokumen
+const getDocumentTabLabel = (url: string, fallbackLabel: string): string => {
+  try {
+    const parsedUrl = new URL(url);
+
+    // Cek parameter query umum seperti ?name= atau ?filename= bila tersedia
+    const queryName =
+      parsedUrl.searchParams.get('name') ||
+      parsedUrl.searchParams.get('filename');
+    if (queryName) {
+      return decodeURIComponent(queryName);
+    }
+
+    // Jika URL Google Drive (/file/d/<id>/view atau /preview), path terakhir biasanya "view"/"preview"
+    if (parsedUrl.hostname.includes('drive.google.com')) {
+      return fallbackLabel;
+    }
+
+    // Ambil segmen terakhir dari path URL untuk URL file langsung
+    const pathParts = parsedUrl.pathname.split('/').filter(Boolean);
+    const lastSegment = pathParts[pathParts.length - 1];
+    if (lastSegment && lastSegment.includes('.')) {
+      return decodeURIComponent(lastSegment);
+    }
+
+    return fallbackLabel;
+  } catch {
+    return fallbackLabel;
+  }
+};
+
+// Mengubah URL Google Drive (/view atau ?id=...) menjadi endpoint /preview agar nyaman dirender di iframe
+const toDrivePreviewUrl = (url: string): string => {
+  const fileIdMatch = url.match(/\/file\/d\/([a-zA-Z0-9_-]+)/);
+  if (fileIdMatch && fileIdMatch[1]) {
+    return `https://drive.google.com/file/d/${fileIdMatch[1]}/preview`;
+  }
+
+  const openIdMatch = url.match(/[?&]id=([a-zA-Z0-9_-]+)/);
+  if (openIdMatch && openIdMatch[1]) {
+    return `https://drive.google.com/file/d/${openIdMatch[1]}/preview`;
+  }
+
+  return url;
+};
 
 // Menentukan kelas Tailwind badge berdasarkan posisi kategori pada urutan donut chart
 const getKategoriBadgeClass = (kategori: string, orderList: string[]): string => {
@@ -185,13 +235,31 @@ const extractFilenameFromUrl = (url: string, fallbackName: string): string => {
 // Mengurai string riwayat dokumen menjadi array item untuk modal pratinjau
 const parseDocumentHistory = (dokumenString: string): PreviewDocumentItem[] =>
   dokumenString.split(DOCUMENT_DIVIDER).map((entry) => {
-    if (entry.includes('::')) {
-      const [meta, url] = entry.split('::');
+    const parts = entry.split('::');
+
+    // Format baru: [waktu] uploader::namaFile::url
+    if (parts.length >= 3) {
+      const [meta, fileName, ...urlParts] = parts;
+      const timeMatch = meta.match(/\[(.*?)\]/);
+      const time = timeMatch ? timeMatch[1] : '';
+      const uploader = meta.replace(/\[.*?\]\s*/, '').trim();
+      return {
+        url: urlParts.join('::').trim(),
+        uploader,
+        time,
+        fileName: fileName.trim(),
+      };
+    }
+
+    // Format lama: [waktu] uploader::url
+    if (parts.length === 2) {
+      const [meta, url] = parts;
       const timeMatch = meta.match(/\[(.*?)\]/);
       const time = timeMatch ? timeMatch[1] : '';
       const uploader = meta.replace(/\[.*?\]\s*/, '').trim();
       return { url: url.trim(), uploader, time };
     }
+
     return { url: entry.trim(), uploader: '', time: '' };
   });
 
@@ -399,9 +467,53 @@ export default function ProgressTable({
         );
       }
 
+      // Menjaga riwayat/URL dokumen lama terlebih dahulu jika tidak ada file baru yang diunggah
+      let finalDokumen = editForm.dokumen ?? oldTask?.dokumen ?? null;
+
+      // Jika pengguna memilih file baru pada baris ini, validasi ukuran dulu sebelum upload
+      if (editForm.fileDokumen instanceof File) {
+        // batas maksimal ukuran file dalam satuan Megabyte (MB)
+        const MAX_UPLOAD_SIZE_MB = 50;
+        // mengubah satuan MB menjadi Byte
+        const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
+
+        if (editForm.fileDokumen.size > MAX_UPLOAD_SIZE_BYTES) {
+          alert(
+            `Ukuran file melebihi batas maksimal ${MAX_UPLOAD_SIZE_MB} MB. Silakan kompres atau pilih file yang lebih kecil.`
+          );
+          return;
+        }
+
+        // 1. Tentukan nama folder PIC terlebih dahulu
+        const picFolderName = editForm.pic || oldTask?.pic || '';
+
+        // 2. Unggah file ukuran asli tanpa prefix/timestamp tambahan (argumen ke-2 = undefined)
+        const uploadedUrl = await uploadEvidenceViaAppsScript(
+          editForm.fileDokumen,
+          undefined,
+          picFolderName
+        );
+
+        // 3. Siapkan nama file asli dan label pengunggah untuk riwayat dokumen
+        const originalFileName = editForm.fileDokumen.name;
+        const uploaderLabel = isPicView ? picFolderName : ADMIN_SENDER_NAME;
+
+        // Menyimpan nama file asli agar tab pratinjau tetap menampilkan nama file meski URL dari Google Drive
+        const formattedNewDoc = uploaderLabel
+          ? `[${formatCurrentTimestamp()}] ${uploaderLabel}::${originalFileName}::${uploadedUrl}`
+          : `${originalFileName}::${uploadedUrl}`;
+
+        // 4. Gabungkan dengan riwayat dokumen lama jika sudah ada
+        finalDokumen = hasDocumentLink(oldTask?.dokumen)
+          ? `${formattedNewDoc}${DOCUMENT_DIVIDER}${oldTask!.dokumen}`
+          : formattedNewDoc;
+      }
+
       const updatedTask: Task = {
         ...editForm,
+        dokumen: finalDokumen,
         keterangan: finalKeterangan,
+        fileDokumen: null, // Membersihkan file sementara setelah berhasil diproses
       };
 
       await onUpdateTask(updatedTask);
@@ -411,7 +523,7 @@ export default function ProgressTable({
       setActionLoadingId(null);
     }
   };
-
+  
   // Menangani klik tombol Hapus pada baris target
   const handleDeleteClick = async (taskId: number) => {
     if (!onDelete) return;
@@ -569,6 +681,20 @@ export default function ProgressTable({
         </div>
       );
     }
+
+    // Memakai /preview untuk tautan Google Drive agar tidak memakai mode halaman /view di dalam iframe
+    const viewerSrc = currentDoc.url.includes('drive.google.com')
+      ? toDrivePreviewUrl(currentDoc.url)
+      : currentDoc.url;
+
+    return (
+      <iframe
+        src={viewerSrc}
+        title="Dokumen Preview"
+        allow="autoplay"
+        className="w-full h-full rounded-lg border border-slate-300 bg-white shadow-inner"
+      />
+    );
 
     if (currentDoc.url.match(/\.(jpeg|jpg|png|gif|webp)(\?.*)?$/i)) {
       return (
@@ -1250,23 +1376,32 @@ export default function ProgressTable({
               </button>
             </div>
 
-            <div className="px-4 py-2 bg-slate-100/80 border-b border-slate-200 flex items-center gap-2 overflow-x-auto shrink-0">
-              {previewDocs.map((doc, docIndex) => (
-                <button
-                  key={docIndex}
-                  type="button"
-                  onClick={() => setActiveDocIndex(docIndex)}
-                  className={`px-3 py-1.5 rounded-lg text-[10.5px] font-semibold whitespace-nowrap transition-all cursor-pointer border flex items-center gap-1.5 ${
-                    activeDocIndex === docIndex
-                      ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
-                      : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
-                  }`}
-                >
-                  <span>📁 Dokumen {previewDocs.length - docIndex}</span>
-                  {doc.uploader && <span className="opacity-85 font-normal">• {doc.uploader}</span>}
-                  {doc.time && <span className="opacity-75 text-[9.5px]">({doc.time})</span>}
-                </button>
-              ))}
+            {/* Bar tab daftar dokumen dibuat sejajar menyamping dengan scroll horizontal jika item banyak */}
+            <div className="px-4 py-2 bg-slate-100/80 border-b border-slate-200 flex flex-row items-center gap-2 overflow-x-auto shrink-0">
+              {previewDocs.map((doc, docIndex) => {
+                const fallbackLabel = `Dokumen ${previewDocs.length - docIndex}`;
+                const urlExtractedName = getDocumentTabLabel(doc.url, '');
+                const displayName = doc.fileName || urlExtractedName || fallbackLabel;
+
+                return (
+                  <button
+                    key={docIndex}
+                    type="button"
+                    onClick={() => setActiveDocIndex(docIndex)}
+                    title={displayName}
+                    className={`px-3 py-1.5 rounded-lg text-[10.5px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer border flex items-center gap-1.5 max-w-xs ${
+                      activeDocIndex === docIndex
+                        ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
+                        : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {/* Nama file ditampilkan di tab sambil mempertahankan layout menyamping */}
+                    <span className="truncate">📄 {displayName}</span>
+                    {doc.uploader && <span className="opacity-85 font-normal shrink-0">• {doc.uploader}</span>}
+                    {doc.time && <span className="opacity-75 text-[9.5px] shrink-0">({doc.time})</span>}
+                  </button>
+                );
+              })}
             </div>
 
             <div className="flex-1 bg-slate-200/70 p-2 overflow-hidden flex items-center justify-center">
