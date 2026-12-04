@@ -996,6 +996,7 @@ export default function ProgressTable({
                           onChange={(e) => setEditForm({ ...editForm, pic: e.target.value })}
                           className="w-full px-1 py-0.5 bg-white border border-slate-300 rounded text-[11px]"
                         >
+                          <option value=""> </option>
                           {DAFTAR_PIC.map((picName) => (
                             <option key={picName} value={picName}>
                               {picName}
