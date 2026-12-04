@@ -329,14 +329,16 @@ export default function ProgressForm({
                 {/* Dropdown pemilihan PIC */}
                 <div>
                   <label className="block text-xs font-bold text-slate-600 uppercase mb-1">
-                    PIC <span className="text-[#ED1E28]">*</span>
+                    PIC
                   </label>
                   <select
+                    name="pic"
                     value={formData.pic}
-                    onChange={(e) => setFormData({ ...formData, pic: e.target.value })}
-                    className={FIELD_INPUT_CLASS}
+                    onChange={(e) => setFormData((prev) => ({ ...prev, pic: e.target.value }))}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-red-500/20 focus:border-red-500 bg-white"
                   >
-                    {daftarPicTersedia.map((picName) => (
+                    <option value=""> </option>
+                    {(picOptions && picOptions.length > 0 ? picOptions : DAFTAR_PIC).map((picName) => (
                       <option key={picName} value={picName}>
                         {picName}
                       </option>

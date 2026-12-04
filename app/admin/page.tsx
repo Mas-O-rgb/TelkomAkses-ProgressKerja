@@ -78,7 +78,7 @@ const INITIAL_FORM_STATE: TargetFormData = {
   waktuMulai: '',
   tenggatWaktu: '',
   progress: 0,
-  pic: DAFTAR_PIC[0],
+  pic: '',
   keterangan: '',
   dokumen: null,
 };
@@ -205,15 +205,6 @@ function AdminDashboardContent() {
     );
 
     setPicOptions(names);
-
-    // Mengisi otomatis pilihan PIC pada form jika masih kosong
-    setFormData((prev) => {
-      if (prev.pic) return prev;
-      return {
-        ...prev,
-        pic: names[0] || DAFTAR_PIC[0] || '',
-      };
-    });
   }, []);
 
   // Mengembalikan form ke kondisi awal dengan PIC default dari daftar terbaru
@@ -221,9 +212,9 @@ function AdminDashboardContent() {
     setCurrentTask(null);
     setFormData({
       ...INITIAL_FORM_STATE,
-      pic: picOptions[0] || DAFTAR_PIC[0] || '',
+      pic: '',
     });
-  }, [picOptions]);
+  }, []);
 
   // --- EFEK SAMPING (SESSION, SAPAAN WAKTU & REALTIME) ---
 
