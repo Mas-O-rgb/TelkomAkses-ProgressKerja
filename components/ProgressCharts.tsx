@@ -19,7 +19,7 @@ import {
   YAxis,
 } from 'recharts';
 
-import { getCategoryTheme } from '@/utils/helpers';
+import { CategoryColorTheme, getCategoryTheme } from '@/utils/helpers';
 
 // ==================== TIPE DATA & KONSTANTA ====================
 
@@ -31,6 +31,10 @@ interface ChartDataItem {
   value: number;
   // Jumlah opsional jika data berasal dari agregasi jumlah item
   jumlah?: number;
+  // Warna hex/badge opsional jika diteruskan dari agregasi induk
+  color?: string;
+  hex?: string;
+  badgeClass?: string;
 }
 
 // Mendefinisikan struktur rekap jumlah tiap status per PIC
@@ -65,6 +69,8 @@ interface ProgressChartsProps {
   tasks: TaskItem[];
   // Status loading saat data awal sedang diambil
   loading?: boolean;
+  // Peta warna kategori opsional agar warna slice donut dan badge tabel konsisten
+  categoryColorMap?: Record<string, CategoryColorTheme>;
 }
 
 // Urutan tetap status agar rincian di sisi kanan grafik selalu konsisten
@@ -154,6 +160,7 @@ export default function ProgressCharts({
   stackedDataPicStatus,
   tasks,
   loading = false,
+  categoryColorMap,
 }: ProgressChartsProps) {
   // --- AGREGASI DATA GRAFIK ---
 
@@ -315,7 +322,7 @@ export default function ProgressCharts({
                     {pieDataKategori.map((entry, idx) => (
                       <Cell
                         key={`kategori-cell-${entry.name || idx}`}
-                        fill={getCategoryTheme(entry.name).hex}
+                        fill={entry.color || entry.hex || getCategoryTheme(entry.name, categoryColorMap).hex}
                       />
                     ))}
                   </Pie>
@@ -330,7 +337,7 @@ export default function ProgressCharts({
                 <p className="text-[11px] text-slate-400">Belum ada data kategori.</p>
               ) : (
                 pieDataKategori.map((item, idx) => {
-                  const color = getCategoryTheme(item.name).hex;
+                  const color = item.color || item.hex || getCategoryTheme(item.name, categoryColorMap).hex;
                   const count = item.value || 0;
                   const percentage =
                     totalKategori > 0 ? Math.round((count / totalKategori) * 100) : 0;

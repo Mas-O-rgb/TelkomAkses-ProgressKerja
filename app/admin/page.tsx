@@ -17,8 +17,14 @@ import ProgressForm, { TargetFormData } from '@/components/ProgressForm';
 import ProgressTable, { Task } from '@/components/ProgressTable';
 // Mengimpor instance client Supabase untuk akses database dan storage
 import { supabase } from '@/lib/supabaseClient';
-// Mengimpor daftar PIC serta helper perhitungan status dan tanggal selesai
-import { DAFTAR_PIC, calculateTaskStatus, resolveCompletedAt } from '@/utils/helpers';
+// Mengimpor daftar PIC, helper status/tanggal, serta helper peta warna kategori terpusat
+import {
+  DAFTAR_PIC,
+  buildCategoryColorMapFromTasks,
+  calculateTaskStatus,
+  getCategoryTheme,
+  resolveCompletedAt,
+} from '@/utils/helpers';
 
 // ==================== TIPE DATA & KONSTANTA ====================
 
@@ -454,21 +460,31 @@ function AdminDashboardContent() {
     }
   };
 
-  // --- AGREGASI DATA GRAFIK ---
+  // --- AGREGASI DATA GRAFIK & WARNA KATEGORI TERPUSAT ---
+
+  // Peta warna kategori terpusat berdasarkan urutan ID kemunculan pertama (id ASC)
+  // agar warna badge tabel dan warna grafik selalu selaras dan tidak bergeser
+  const categoryColorMap = buildCategoryColorMapFromTasks(tasks);
 
   // Menghitung jumlah kemunculan tiap nilai pada field terpilih ('kategori' atau 'pic')
   const countByField = (field: 'kategori' | 'pic') => {
     const counts = tasks.reduce<Record<string, number>>((acc, task) => {
-      const key = task[field];
-      acc[key] = (acc[key] || 0) + 1;
+      const rawKey = (task[field] || '').trim();
+      if (!rawKey) return acc;
+      acc[rawKey] = (acc[rawKey] || 0) + 1;
       return acc;
     }, {});
 
-    return Object.keys(counts).map((key) => ({
-      name: key,
-      value: counts[key],
-      jumlah: counts[key],
-    }));
+    return Object.keys(counts).map((key) => {
+      const theme = field === 'kategori' ? getCategoryTheme(key, categoryColorMap) : undefined;
+      return {
+        name: key,
+        value: counts[key],
+        jumlah: counts[key],
+        // Menyertakan warna hex & badgeClass yang sama dengan tabel agar chart tidak memakai palet berbeda
+        ...(theme ? { color: theme.hex, hex: theme.hex, badgeClass: theme.badgeClass } : {}),
+      };
+    });
   };
 
   // Menghitung jumlah target per status untuk grafik distribusi status
@@ -518,9 +534,8 @@ function AdminDashboardContent() {
     ...picStatusMap[picKey],
   }));
 
-  // Menyusun data kategori sekali agar urutan slice donut chart dan badge tabel konsisten
-  const kategoriChartData: { name: string; value: number; jumlah: number }[] =
-    countByField('kategori');
+  // Menyusun data kategori sekali agar urutan slice donut chart, legenda, dan badge tabel konsisten
+  const kategoriChartData = countByField('kategori');
 
   // --- RENDER HALAMAN ---
 
@@ -543,6 +558,7 @@ function AdminDashboardContent() {
           stackedDataPicStatus={stackedDataPicStatus}
           tasks={tasks}
           loading={loading}
+          categoryColorMap={categoryColorMap}
         />
 
         {/* Modal/form tambah atau edit target oleh admin */}
@@ -574,6 +590,7 @@ function AdminDashboardContent() {
             onDelete={handleDelete}
             onMarkAsRead={handleMarkAsRead}
             onOpenAddModal={() => setIsAddModalOpen(true)}
+            categoryColorMap={categoryColorMap}
           />
         )}
       </main>

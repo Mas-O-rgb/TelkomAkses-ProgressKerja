@@ -14,16 +14,21 @@ import {
   Plus,
   Save,
   Send,
+  Trash2,
   X,
 } from 'lucide-react';
 // Mengimpor library JSZip untuk mengompres beberapa dokumen menjadi satu file .zip
 import JSZip from 'jszip';
-// Mengimpor daftar PIC bawaan dan helper penentuan gaya badge status
-import { DAFTAR_PIC, getStatusInfo } from '@/utils/helpers';
+// Mengimpor helper daftar PIC, status, tema kategori, dan pembangun peta warna kategori dinamis
+import {
+  buildCategoryColorMap,
+  CategoryColorTheme,
+  DAFTAR_PIC,
+  getCategoryTheme,
+  getStatusInfo,
+} from '@/utils/helpers';
 // Mengimpor helper upload evidence ke Google Drive via Apps Script beserta tipe File
 import { uploadEvidenceViaAppsScript } from '@/lib/uploadEvidenceAppsScript';
-
-import { getCategoryTheme } from '@/utils/helpers';
 
 // ==================== TIPE DATA & KONSTANTA ====================
 
@@ -87,18 +92,9 @@ interface ProgressTableProps {
   onMarkAsRead?: (taskId: number, cleanedKeterangan: string) => Promise<void> | void;
   // Callback untuk membuka modal pop-up tambah target baru (khusus admin)
   onOpenAddModal?: () => void;
+  // Peta warna kategori opsional dari komponen induk agar selaras dengan grafik
+  categoryColorMap?: Record<string, CategoryColorTheme>;
 }
-
-// Gaya badge kategori yang diurutkan sama persis dengan KATEGORI_COLORS di ProgressCharts
-const KATEGORI_BADGE_COLORS = [
-  'bg-slate-100 text-slate-700 border-slate-300',
-  'bg-red-50 text-red-700 border-red-200',
-  'bg-emerald-50 text-emerald-700 border-emerald-200',
-  'bg-blue-50 text-blue-700 border-blue-200',
-  'bg-amber-50 text-amber-700 border-amber-200',
-  'bg-violet-50 text-violet-700 border-violet-200',
-  'bg-cyan-50 text-cyan-700 border-cyan-200',
-];
 
 // Daftar pilihan persentase progres yang tersedia saat edit/update baris
 const PROGRESS_OPTIONS = [0, 10, 20, 30, 40, 50, 60, 70, 80, 90, 100];
@@ -108,6 +104,10 @@ const HISTORY_DIVIDER = '────────────────';
 const DOCUMENT_DIVIDER = '│';
 // Nama pengirim bawaan ketika balasan/catatan dikirim dari sisi admin
 const ADMIN_SENDER_NAME = 'Hendra Hadiyatna Djatnika';
+// Batas maksimal ukuran file unggahan dalam satuan Megabyte (MB)
+const MAX_UPLOAD_SIZE_MB = 50;
+// Batas maksimal ukuran file unggahan dalam satuan Byte
+const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
 
 // Nilai awal kosong untuk state formulir edit baris
 const EMPTY_EDIT_FORM: Task = {
@@ -170,15 +170,6 @@ const toDrivePreviewUrl = (url: string): string => {
   }
 
   return url;
-};
-
-// Menentukan kelas Tailwind badge berdasarkan posisi kategori pada urutan donut chart
-const getKategoriBadgeClass = (kategori: string, orderList: string[]): string => {
-  const index = orderList.findIndex(
-    (item) => item.trim().toLowerCase() === kategori.trim().toLowerCase()
-  );
-  const safeIndex = index >= 0 ? index : 0;
-  return KATEGORI_BADGE_COLORS[safeIndex % KATEGORI_BADGE_COLORS.length];
 };
 
 // Memeriksa apakah string merupakan URL HTTP atau HTTPS yang valid
@@ -268,9 +259,10 @@ const parseDocumentHistory = (dokumenString: string): PreviewDocumentItem[] =>
 /**
  * Komponen tabel utama monitoring progress target dengan fitur:
  * - Filter kategori, pencarian kata kunci, & tombol tambah target (Admin)
- * - Edit/update inline per baris (termasuk unggah file & catatan baru)
+ * - Edit/update inline per baris (termasuk unggah file maksimal 50 MB & catatan baru)
+ * - Pewarnaan badge kategori dinamis yang konsisten berdasarkan urutan ID awal (id ASC)
  * - Modal riwayat keterangan + balas pesan + indikator belum dibaca (BARU)
- * - Modal pratinjau multi-dokumen + unduh per file atau unduh semua dalam format ZIP
+ * - Modal pratinjau multi-dokumen + hapus dokumen per item + unduh per file atau ZIP
  */
 export default function ProgressTable({
   tasks,
@@ -283,6 +275,7 @@ export default function ProgressTable({
   isPicView = false,
   onMarkAsRead,
   onOpenAddModal,
+  categoryColorMap: externalCategoryColorMap,
 }: ProgressTableProps) {
   // --- STATE MODE EDIT & LOADING BARIS ---
 
@@ -313,8 +306,10 @@ export default function ProgressTable({
   // State indikator pengiriman balasan pada modal riwayat
   const [isSendingReply, setIsSendingReply] = useState(false);
 
-  // --- STATE MODAL PRATINJAU DOKUMEN ---
+  // --- STATE MODAL PRATINJAU & HAPUS DOKUMEN ---
 
+  // State ID target yang dokumennya sedang dibuka pada modal pratinjau
+  const [previewTaskId, setPreviewTaskId] = useState<number | null>(null);
   // State daftar dokumen pada modal pratinjau
   const [previewDocs, setPreviewDocs] = useState<PreviewDocumentItem[]>([]);
   // State indeks tab dokumen yang sedang aktif dilihat
@@ -323,11 +318,28 @@ export default function ProgressTable({
   const [previewTitle, setPreviewTitle] = useState<string>('');
   // State indikator proses pembuatan file ZIP
   const [isDownloadingZip, setIsDownloadingZip] = useState(false);
+  // State indeks dokumen yang sedang dihapus dari riwayat
+  const [deletingDocIndex, setDeletingDocIndex] = useState<number | null>(null);
 
   // --- DATA TURUNAN (FILTER, KATEGORI & PAGINASI) ---
 
-  // Mengambil daftar kategori unik dari data tasks untuk dropdown filter & fallback urutan warna
+  // Mengambil daftar kategori unik untuk dropdown filter kategori
   const uniqueCategories = Array.from(new Set(tasks.map((task) => task.kategori).filter(Boolean)));
+
+  // Mengurutkan kategori unik berdasarkan kemunculan ID paling awal (id ASC)
+  // agar warna tiap kategori konsisten dan tidak bergeser saat data baru masuk atau urutan tabel berubah
+  const orderedCategoriesByFirstSeen = Array.from(
+    new Set(
+      [...tasks]
+        .sort((a, b) => a.id - b.id)
+        .map((task) => task.kategori)
+        .filter(Boolean)
+    )
+  );
+
+  // Memakai peta warna dari induk jika tersedia, atau membangun fallback lokal dari tasks
+  const categoryColorMap =
+    externalCategoryColorMap || buildCategoryColorMap(orderedCategoriesByFirstSeen);
 
   // Tag unread yang dicek untuk peran aktif (PIC atau Admin)
   const activeUnreadTag = isPicView ? '[UNREAD_BY_PIC]' : '[UNREAD_BY_ADMIN]';
@@ -446,6 +458,27 @@ export default function ProgressTable({
     setEditingId(null);
   };
 
+  // Memvalidasi ukuran file saat pengguna memilih file baru pada baris edit
+  const handleEditFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const selectedFile = e.target.files?.[0] || null;
+    if (!selectedFile) {
+      setEditForm((prev) => ({ ...prev, fileDokumen: null }));
+      return;
+    }
+
+    // Tolak langsung jika ukuran file melebihi 50 MB dan reset input file
+    if (selectedFile.size > MAX_UPLOAD_SIZE_BYTES) {
+      alert(
+        `Ukuran file tidak boleh melebihi ${MAX_UPLOAD_SIZE_MB} MB. Untuk file lebih besar, unggah ke Google Drive lalu lampirkan tautannya di kolom keterangan.`
+      );
+      e.target.value = '';
+      setEditForm((prev) => ({ ...prev, fileDokumen: null }));
+      return;
+    }
+
+    setEditForm((prev) => ({ ...prev, fileDokumen: selectedFile }));
+  };
+
   // Menyimpan perubahan baris yang sedang diedit
   const handleSaveEdit = async () => {
     if (!onUpdateTask) return;
@@ -470,16 +503,11 @@ export default function ProgressTable({
       // Menjaga riwayat/URL dokumen lama terlebih dahulu jika tidak ada file baru yang diunggah
       let finalDokumen = editForm.dokumen ?? oldTask?.dokumen ?? null;
 
-      // Jika pengguna memilih file baru pada baris ini, validasi ukuran dulu sebelum upload
+      // Jika pengguna memilih file baru pada baris ini, validasi ukuran ulang sebelum upload
       if (editForm.fileDokumen instanceof File) {
-        // batas maksimal ukuran file dalam satuan Megabyte (MB)
-        const MAX_UPLOAD_SIZE_MB = 50;
-        // mengubah satuan MB menjadi Byte
-        const MAX_UPLOAD_SIZE_BYTES = MAX_UPLOAD_SIZE_MB * 1024 * 1024;
-
         if (editForm.fileDokumen.size > MAX_UPLOAD_SIZE_BYTES) {
           alert(
-            `Ukuran file melebihi batas maksimal ${MAX_UPLOAD_SIZE_MB} MB. Silakan kompres atau pilih file yang lebih kecil.`
+            `Ukuran file tidak boleh melebihi ${MAX_UPLOAD_SIZE_MB} MB. Silakan kompres atau pilih file yang lebih kecil.`
           );
           return;
         }
@@ -523,7 +551,7 @@ export default function ProgressTable({
       setActionLoadingId(null);
     }
   };
-  
+
   // Menangani klik tombol Hapus pada baris target
   const handleDeleteClick = async (taskId: number) => {
     if (!onDelete) return;
@@ -542,7 +570,7 @@ export default function ProgressTable({
 
     if (task.keterangan && task.keterangan.includes(activeUnreadTag)) {
       const cleanedKeterangan = task.keterangan
-        .replace(new RegExp(`\\s*${activeUnreadTag.replace(/[\[\]]/g, '\\$&')}\\s*`, 'g'), '')
+        .replace(new RegExp(`\s*${activeUnreadTag.replace(/[\[\]]/g, '\\$&')}\s*`, 'g'), '')
         .trim();
 
       setActiveHistoryTask({ ...task, keterangan: cleanedKeterangan });
@@ -586,13 +614,70 @@ export default function ProgressTable({
     }
   };
 
-  // --- HANDLER PRATINJAU & UNDUH DOKUMEN ---
+  // --- HANDLER PRATINJAU, HAPUS PER DOKUMEN & UNDUH DOKUMEN ---
 
   // Membuka modal pratinjau dokumen untuk satu target
-  const handleOpenPreview = (dokumenString: string, targetTitle: string) => {
+  const handleOpenPreview = (taskId: number, dokumenString: string, targetTitle: string) => {
+    setPreviewTaskId(taskId);
     setPreviewDocs(parseDocumentHistory(dokumenString));
     setActiveDocIndex(0);
     setPreviewTitle(targetTitle);
+  };
+
+  // Menutup modal pratinjau dokumen dan mereset state terkait
+  const handleClosePreview = () => {
+    setPreviewDocs([]);
+    setPreviewTaskId(null);
+    setActiveDocIndex(0);
+    setDeletingDocIndex(null);
+  };
+
+  // Menghapus satu dokumen berdasarkan indeksnya dan menyimpan perubahan ke database
+  const handleDeleteDocumentAtIndex = async (targetIndex: number) => {
+    if (!onUpdateTask || previewTaskId === null) return;
+
+    const targetTask = tasks.find((t) => t.id === previewTaskId);
+    if (!targetTask) return;
+
+    const docToDelete = previewDocs[targetIndex];
+    const docLabel = docToDelete?.fileName || `dokumen ke-${targetIndex + 1}`;
+
+    // Meminta konfirmasi sebelum menghapus dokumen dari riwayat target
+    const confirmed = window.confirm(
+      `Hapus "${docLabel}" dari riwayat dokumen target ini?`
+    );
+    if (!confirmed) return;
+
+    setDeletingDocIndex(targetIndex);
+    try {
+      // Mengurai ulang riwayat dokumen asli dari task agar indeks selalu akurat
+      const currentEntries = targetTask.dokumen
+        ? targetTask.dokumen.split(DOCUMENT_DIVIDER)
+        : [];
+
+      const remainingEntries = currentEntries.filter((_, idx) => idx !== targetIndex);
+      const updatedDokumenValue =
+        remainingEntries.length > 0 ? remainingEntries.join(DOCUMENT_DIVIDER) : null;
+
+      const updatedTask: Task = {
+        ...targetTask,
+        dokumen: updatedDokumenValue,
+      };
+
+      // Menyimpan perubahan riwayat dokumen ke database/state induk
+      await onUpdateTask(updatedTask);
+
+      // Memperbarui tampilan daftar tab di modal pratinjau secara langsung
+      if (!updatedDokumenValue) {
+        handleClosePreview();
+      } else {
+        const nextPreviewDocs = parseDocumentHistory(updatedDokumenValue);
+        setPreviewDocs(nextPreviewDocs);
+        setActiveDocIndex((prev) => Math.min(prev, nextPreviewDocs.length - 1));
+      }
+    } finally {
+      setDeletingDocIndex(null);
+    }
   };
 
   // Mengunduh seluruh dokumen valid pada target ke dalam satu arsip .zip
@@ -616,7 +701,8 @@ export default function ProgressTable({
             ? `_${doc.uploader.replace(/[^a-zA-Z0-9_-]/g, '_')}`
             : '';
           const defaultFileName = `dokumen_versi_${versionNumber}_${index + 1}`;
-          const originalFileName = extractFilenameFromUrl(doc.url, defaultFileName);
+          const originalFileName =
+            doc.fileName || extractFilenameFromUrl(doc.url, defaultFileName);
           const zipEntryName = `Versi_${versionNumber}${safeUploader}_${originalFileName}`;
 
           try {
@@ -695,67 +781,6 @@ export default function ProgressTable({
         className="w-full h-full rounded-lg border border-slate-300 bg-white shadow-inner"
       />
     );
-
-    if (currentDoc.url.match(/\.(jpeg|jpg|png|gif|webp)(\?.*)?$/i)) {
-      return (
-        <img
-          src={currentDoc.url}
-          alt="Preview Dokumen"
-          className="max-h-full max-w-full object-contain rounded-lg shadow-sm"
-        />
-      );
-    }
-
-    if (currentDoc.url.match(/\.heic(\?.*)?$/i)) {
-      return (
-        <div className="w-full h-full flex flex-col items-center justify-center bg-white rounded-lg border border-slate-300 p-4">
-          <FileText size={42} className="text-sky-600 mb-2" />
-          <h5 className="font-bold text-slate-700 text-sm mb-1">Pratinjau File HEIC (Apple)</h5>
-          <p className="text-xs text-slate-500 text-center max-w-md mb-4">
-            Format HEIC memerlukan penampil khusus agar dapat dirender langsung di browser Windows/Android.
-          </p>
-          <a
-            href={currentDoc.url}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="px-4 py-2 bg-sky-600 hover:bg-sky-700 text-white rounded-lg text-xs font-semibold shadow-xs transition-all inline-flex items-center gap-1.5"
-          >
-            Buka / Download File HEIC Asli
-          </a>
-        </div>
-      );
-    }
-
-    if (currentDoc.url.match(/\.(mov|mp4|webm|ogg|m4v)(\?.*)?$/i)) {
-      return (
-        <video
-          src={currentDoc.url}
-          controls
-          className="max-h-full max-w-full rounded-lg shadow-md bg-black"
-        >
-          Browser Anda tidak Mendukung Pemutar Video.
-        </video>
-      );
-    }
-
-    if (currentDoc.url.match(/\.(xlsx|xls|docx|doc|pptx|ppt)(\?.*)?$/i)) {
-      const officeViewerUrl = `https://view.officeapps.live.com/op/embed.aspx?src=${encodeURIComponent(currentDoc.url)}`;
-      return (
-        <iframe
-          src={officeViewerUrl}
-          title="Office Preview"
-          className="w-full h-full rounded-lg border border-slate-300 bg-white shadow-inner"
-        />
-      );
-    }
-
-    return (
-      <iframe
-        src={currentDoc.url}
-        title="Dokumen Preview"
-        className="w-full h-full rounded-lg border border-slate-300 bg-white shadow-inner"
-      />
-    );
   };
 
   // URL dokumen yang sedang dipilih di modal preview
@@ -819,7 +844,7 @@ export default function ProgressTable({
               <th className="py-2 px-1.5 text-center w-24">Status</th>
               <th className="py-2 px-1.5 text-center w-44">PIC</th>
               <th className="py-2 px-1.5 text-left min-w-[160px]">Keterangan</th>
-              <th className="py-2 px-1.5 text-left w-24">Dokumen</th>
+              <th className="py-2 px-1.5 text-left w-28">Dokumen</th>
               <th className="py-2 px-1.5 text-center w-24">Aksi</th>
             </tr>
           </thead>
@@ -858,12 +883,18 @@ export default function ProgressTable({
                       .trim()
                   : '';
 
+                // Mengambil kelas badge kategori yang konsisten untuk baris ini
+                const categoryBadgeClass = getCategoryTheme(
+                  task.kategori,
+                  categoryColorMap
+                ).badgeClass;
+
                 return (
                   <tr key={task.id} className="hover:bg-slate-50/80 transition-colors">
                     {/* Kolom nomor urut */}
                     <td className="py-2 px-1.5 text-center text-slate-500">{rowNumber}</td>
 
-                    {/* Kolom kategori dengan warna badge tersinkronisasi ke donut chart */}
+                    {/* Kolom kategori dengan warna badge yang konsisten per kategori */}
                     <td className="py-2 px-1.5 font-semibold text-slate-700">
                       {isEditing && !isPicView ? (
                         <input
@@ -873,9 +904,8 @@ export default function ProgressTable({
                           className="w-full px-1 py-0.5 bg-white border border-slate-300 rounded text-[11px]"
                         />
                       ) : (
-                        <span className={`px-1.5 py-0.5 rounded border inline-block ${
-                            getCategoryTheme(task.kategori).badgeClass
-                          }`}
+                        <span
+                          className={`px-1.5 py-0.5 rounded border inline-block whitespace-nowrap font-semibold ${categoryBadgeClass}`}
                         >
                           {task.kategori}
                         </span>
@@ -1032,17 +1062,21 @@ export default function ProgressTable({
                     {/* Kolom dokumen / input upload file saat edit */}
                     <td className="py-2 px-1.5 text-slate-700">
                       {isEditing ? (
-                        <input
-                          type="file"
-                          onChange={(e) =>
-                            setEditForm({ ...editForm, fileDokumen: e.target.files?.[0] || null })
-                          }
-                          className="w-28 text-[9px] text-slate-600 file:mr-1 file:py-0.5 file:px-1 file:rounded file:border-0 file:bg-slate-200 file:text-slate-600 file:cursor-pointer hover:file:bg-slate-400 hover:file:text-slate-900 file:transition-colors cursor-pointer"
-                        />
+                        <div className="flex flex-col gap-1">
+                          <input
+                            type="file"
+                            onChange={handleEditFileChange}
+                            className="w-28 text-[9px] text-slate-600 file:mr-1 file:py-0.5 file:px-1 file:rounded file:border-0 file:bg-slate-200 file:text-slate-600 file:cursor-pointer hover:file:bg-slate-400 hover:file:text-slate-900 file:transition-colors cursor-pointer"
+                          />
+                          <span className="text-[8.5px] leading-tight text-slate-400">
+                            Maksimal ukuran file 50 MB (untuk file lebih besar, unggah ke Google
+                            Drive lalu lampirkan tautannya).
+                          </span>
+                        </div>
                       ) : hasDocumentLink(task.dokumen) ? (
                         <button
                           type="button"
-                          onClick={() => handleOpenPreview(task.dokumen!, task.namaTarget)}
+                          onClick={() => handleOpenPreview(task.id, task.dokumen!, task.namaTarget)}
                           className="inline-flex items-center gap-1 px-2 py-1 bg-sky-50 text-sky-700 rounded text-[10px] font-semibold border border-sky-200 hover:bg-sky-100 cursor-pointer transition-all"
                         >
                           <FileText size={11} /> Preview ({task.dokumen!.split(DOCUMENT_DIVIDER).length})
@@ -1369,7 +1403,7 @@ export default function ProgressTable({
               </div>
               <button
                 type="button"
-                onClick={() => setPreviewDocs([])}
+                onClick={handleClosePreview}
                 className="text-slate-400 hover:text-slate-700 p-1.5 rounded-lg hover:bg-slate-200/60 cursor-pointer transition-all"
               >
                 ✕
@@ -1382,24 +1416,59 @@ export default function ProgressTable({
                 const fallbackLabel = `Dokumen ${previewDocs.length - docIndex}`;
                 const urlExtractedName = getDocumentTabLabel(doc.url, '');
                 const displayName = doc.fileName || urlExtractedName || fallbackLabel;
+                const isActiveTab = activeDocIndex === docIndex;
+                const isDeletingThisTab = deletingDocIndex === docIndex;
 
                 return (
-                  <button
+                  <div
                     key={docIndex}
-                    type="button"
-                    onClick={() => setActiveDocIndex(docIndex)}
-                    title={displayName}
-                    className={`px-3 py-1.5 rounded-lg text-[10.5px] font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer border flex items-center gap-1.5 max-w-xs ${
-                      activeDocIndex === docIndex
+                    className={`rounded-lg border flex items-center shrink-0 max-w-xs transition-all ${
+                      isActiveTab
                         ? 'bg-sky-600 text-white border-sky-600 shadow-2xs'
                         : 'bg-white text-slate-600 border-slate-300 hover:bg-slate-50'
                     }`}
                   >
-                    {/* Nama file ditampilkan di tab sambil mempertahankan layout menyamping */}
-                    <span className="truncate">📄 {displayName}</span>
-                    {doc.uploader && <span className="opacity-85 font-normal shrink-0">• {doc.uploader}</span>}
-                    {doc.time && <span className="opacity-75 text-[9.5px] shrink-0">({doc.time})</span>}
-                  </button>
+                    {/* Tombol tab untuk memilih dokumen yang dipratinjau */}
+                    <button
+                      type="button"
+                      onClick={() => setActiveDocIndex(docIndex)}
+                      title={displayName}
+                      className="pl-3 pr-2 py-1.5 text-[10.5px] font-semibold whitespace-nowrap cursor-pointer flex items-center gap-1.5 min-w-0"
+                    >
+                      <span className="truncate">📄 {displayName}</span>
+                      {doc.uploader && (
+                        <span className="opacity-85 font-normal shrink-0">• {doc.uploader}</span>
+                      )}
+                      {doc.time && (
+                        <span className="opacity-75 text-[9.5px] shrink-0">({doc.time})</span>
+                      )}
+                    </button>
+
+                    {/* Tombol hapus cepat pada masing-masing tab dokumen */}
+                    {onUpdateTask && previewTaskId !== null && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleDeleteDocumentAtIndex(docIndex);
+                        }}
+                        disabled={deletingDocIndex !== null || isDownloadingZip}
+                        title={`Hapus ${displayName}`}
+                        aria-label={`Hapus ${displayName}`}
+                        className={`mr-1.5 p-1 rounded transition-colors cursor-pointer disabled:opacity-50 ${
+                          isActiveTab
+                            ? 'text-white/80 hover:text-white hover:bg-sky-700'
+                            : 'text-slate-400 hover:text-red-600 hover:bg-red-50'
+                        }`}
+                      >
+                        {isDeletingThisTab ? (
+                          <Loader2 size={11} className="animate-spin" />
+                        ) : (
+                          <Trash2 size={11} />
+                        )}
+                      </button>
+                    )}
+                  </div>
                 );
               })}
             </div>
@@ -1408,16 +1477,38 @@ export default function ProgressTable({
               {renderDocumentViewer()}
             </div>
 
-            <div className="p-3 bg-slate-50 border-t border-slate-100 shrink-0 flex justify-between items-center gap-2">
+            <div className="p-3 bg-slate-50 border-t border-slate-100 shrink-0 flex flex-wrap justify-between items-center gap-2">
               <span className="text-[10px] text-slate-500">
                 Menampilkan file ke-{activeDocIndex + 1} dari {previewDocs.length} dokumen terunggah.
               </span>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Tombol hapus dokumen yang sedang aktif dilihat */}
+                {onUpdateTask && previewTaskId !== null && (
+                  <button
+                    type="button"
+                    onClick={() => handleDeleteDocumentAtIndex(activeDocIndex)}
+                    disabled={deletingDocIndex !== null || isDownloadingZip}
+                    className="px-3 py-1.5 bg-red-50 hover:bg-red-100 text-red-700 border border-red-200 rounded-lg text-xs font-semibold disabled:opacity-50 cursor-pointer transition-all inline-flex items-center gap-1"
+                  >
+                    {deletingDocIndex === activeDocIndex ? (
+                      <>
+                        <Loader2 size={13} className="animate-spin" />
+                        <span>Menghapus...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Trash2 size={13} />
+                        <span>Hapus File Ini</span>
+                      </>
+                    )}
+                  </button>
+                )}
+
                 {previewDocs.length > 1 && (
                   <button
                     type="button"
                     onClick={handleDownloadAllAsZip}
-                    disabled={isDownloadingZip}
+                    disabled={isDownloadingZip || deletingDocIndex !== null}
                     className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white rounded-lg text-xs font-semibold disabled:opacity-50 cursor-pointer transition-all inline-flex items-center gap-1.5 shadow-2xs"
                   >
                     {isDownloadingZip ? (
@@ -1448,7 +1539,7 @@ export default function ProgressTable({
 
                 <button
                   type="button"
-                  onClick={() => setPreviewDocs([])}
+                  onClick={handleClosePreview}
                   className="px-3 py-1.5 bg-slate-200 hover:bg-slate-300 text-slate-700 rounded-lg text-xs font-semibold cursor-pointer transition-all"
                 >
                   Tutup

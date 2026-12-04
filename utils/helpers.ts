@@ -1,4 +1,4 @@
-// ==================== KONSTANTA & TIPE DATA ====================
+// ==================== KONFIGURASI & TIPE DATA ====================
 
 // Daftar nama PIC bawaan sebagai cadangan jika data profil belum dimuat dari database
 export const DAFTAR_PIC = [
@@ -127,7 +127,13 @@ export interface CategoryColorTheme {
   badgeClass: string;
 }
 
-// 10 warna berbeda untuk kategori-kategori yang muncul
+// Tipe minimal objek tugas/item yang memiliki id dan kategori untuk mengunci urutan warna
+export interface TaskCategorySource {
+  id: number | string;
+  kategori?: string | null;
+}
+
+// 10 warna berbeda dan kontras untuk kategori-kategori yang muncul
 export const CATEGORY_COLOR_PALETTE: CategoryColorTheme[] = [
   { hex: '#EF4444', badgeClass: 'bg-red-50 text-red-700 border-red-200' },         // 1. Merah
   { hex: '#F59E0B', badgeClass: 'bg-amber-50 text-amber-800 border-amber-200' },   // 2. Kuning/Amber
@@ -140,6 +146,38 @@ export const CATEGORY_COLOR_PALETTE: CategoryColorTheme[] = [
   { hex: '#6366F1', badgeClass: 'bg-indigo-50 text-indigo-700 border-indigo-200' }, // 9. Indigo
   { hex: '#64748B', badgeClass: 'bg-slate-100 text-slate-700 border-slate-300' },   // 10. Abu-abu/Slate
 ];
+
+// Membandingkan dua ID secara konsisten (angka atau string numerik) agar urutan ASC stabil
+const compareIdsAsc = (a: number | string, b: number | string): number => {
+  const numA = Number(a);
+  const numB = Number(b);
+  if (!Number.isNaN(numA) && !Number.isNaN(numB)) {
+    return numA - numB;
+  }
+  return String(a).localeCompare(String(b));
+};
+
+// Mengurutkan daftar kategori unik berdasarkan kemunculan ID paling awal (id ASC)
+// agar warna kategori tetap konsisten dan tidak bergeser saat data di-sort DESC atau ada input baru
+export const getOrderedCategoriesByFirstSeen = (
+  items: TaskCategorySource[]
+): string[] => {
+  const sorted = [...items].sort((a, b) => compareIdsAsc(a.id, b.id));
+  const seen = new Set<string>();
+  const ordered: string[] = [];
+
+  for (const item of sorted) {
+    const raw = (item.kategori || '').trim();
+    if (!raw) continue;
+    const normalized = raw.toLowerCase();
+    if (!seen.has(normalized)) {
+      seen.add(normalized);
+      ordered.push(raw);
+    }
+  }
+
+  return ordered;
+};
 
 // Membuat peta warna (nama kategori ternormalisasi -> tema warna) berdasarkan daftar kategori yang ada
 export const buildCategoryColorMap = (
@@ -161,6 +199,13 @@ export const buildCategoryColorMap = (
   }
 
   return colorMap;
+};
+
+// Helper satu pintu untuk membangun peta warna kategori langsung dari daftar tasks (urutan id ASC)
+export const buildCategoryColorMapFromTasks = (
+  tasks: TaskCategorySource[]
+): Record<string, CategoryColorTheme> => {
+  return buildCategoryColorMap(getOrderedCategoriesByFirstSeen(tasks));
 };
 
 // Mengambil tema warna kategori berdasarkan map yang sudah dibentuk (fallback ke hash jika map kosong)
