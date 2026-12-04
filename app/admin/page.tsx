@@ -497,7 +497,7 @@ function AdminDashboardContent() {
     {
       'BELUM DIKERJAKAN': number;
       'ON PROGRESS': number;
-      OVERDUE: number;
+      'OVERDUE': number;
       'SUDAH SELESAI': number;
     }
   > = {};
@@ -510,7 +510,7 @@ function AdminDashboardContent() {
       picStatusMap[picKey] = {
         'BELUM DIKERJAKAN': 0,
         'ON PROGRESS': 0,
-        OVERDUE: 0,
+        'OVERDUE': 0,
         'SUDAH SELESAI': 0,
       };
     }

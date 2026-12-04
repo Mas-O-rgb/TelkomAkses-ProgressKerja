@@ -459,13 +459,16 @@ export default function ProgressCharts({
                 barCategoryGap="24%"
                 margin={{ top: 6, right: 8, left: -24, bottom: 0 }}
               >
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#f1f5f9" />
+                <CartesianGrid strokeDasharray="9 9" vertical={false} stroke="#f1f5f9" />
                 <XAxis
                   dataKey="name"
                   axisLine={false}
                   tickLine={false}
+                  interval={0}
                   tick={{ fontSize: 10, fill: '#475569' }}
-                  tickFormatter={(val: string) => val.split(' ')[0]}
+                  tickFormatter={(val: string) =>
+                    val.length > 14 ? `${val.slice(0, 30).trim()}` : val
+                  }
                 />
                 <YAxis
                   allowDecimals={false}
