@@ -11,6 +11,7 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  LabelList,
   Pie,
   PieChart,
   ResponsiveContainer,
@@ -80,6 +81,11 @@ const ORDERED_STATUS_LIST = [
   'OVERDUE',
   'SUDAH SELESAI',
 ];
+
+const renderBarValueLabel = (val: unknown) => {
+  const num = Number(val ?? 0);
+  return num > 0 ? num : '';
+};
 
 // Pemetaan warna hex untuk setiap status target
 const STATUS_COLORS: Record<string, string> = {
@@ -467,7 +473,7 @@ export default function ProgressCharts({
                   interval={0}
                   tick={{ fontSize: 10, fill: '#475569' }}
                   tickFormatter={(val: string) =>
-                    val.length > 14 ? `${val.slice(0, 30).trim()}` : val
+                    val.length > 18 ? `${val.slice(0, ).trim()}…` : val
                   }
                 />
                 <YAxis
@@ -478,33 +484,61 @@ export default function ProgressCharts({
                 />
                 <Tooltip cursor={{ fill: '#f8fafc' }} contentStyle={TOOLTIP_STYLE} />
                 <Bar
-                  dataKey="BELUM DIKERJAKAN"
-                  name="Belum Dikerjakan"
-                  fill="#94a3b8"
-                  barSize={30}
-                  radius={[3, 3, 0, 0]}
-                />
-                <Bar
-                  dataKey="ON PROGRESS"
-                  name="On Progress"
-                  fill="#f59e0b"
-                  barSize={30}
-                  radius={[3, 3, 0, 0]}
-                />
-                <Bar
-                  dataKey="OVERDUE"
-                  name="Overdue"
-                  fill="#ED1E28"
-                  barSize={30}
-                  radius={[3, 3, 0, 0]}
-                />
-                <Bar
-                  dataKey="SUDAH SELESAI"
-                  name="Sudah Selesai"
-                  fill="#10b981"
-                  barSize={30}
-                  radius={[3, 3, 0, 0]}
-                />
+  dataKey="BELUM DIKERJAKAN"
+  name="Belum Dikerjakan"
+  fill="#94a3b8"
+  barSize={30}
+  radius={[3, 3, 0, 0]}
+>
+  <LabelList
+    dataKey="BELUM DIKERJAKAN"
+    position="top"
+    formatter={renderBarValueLabel}
+    style={{ fontSize: '10px', fontWeight: 700, fill: '#475569' }}
+  />
+</Bar>
+<Bar
+  dataKey="ON PROGRESS"
+  name="On Progress"
+  fill="#f59e0b"
+  barSize={30}
+  radius={[3, 3, 0, 0]}
+>
+  <LabelList
+    dataKey="ON PROGRESS"
+    position="top"
+    formatter={renderBarValueLabel}
+    style={{ fontSize: '10px', fontWeight: 700, fill: '#b45309' }}
+  />
+</Bar>
+<Bar
+  dataKey="OVERDUE"
+  name="Overdue"
+  fill="#ED1E28"
+  barSize={30}
+  radius={[3, 3, 0, 0]}
+>
+  <LabelList
+    dataKey="OVERDUE"
+    position="top"
+    formatter={renderBarValueLabel}
+    style={{ fontSize: '10px', fontWeight: 700, fill: '#ED1E28' }}
+  />
+</Bar>
+<Bar
+  dataKey="SUDAH SELESAI"
+  name="Sudah Selesai"
+  fill="#10b981"
+  barSize={30}
+  radius={[3, 3, 0, 0]}
+>
+  <LabelList
+    dataKey="SUDAH SELESAI"
+    position="top"
+    formatter={renderBarValueLabel}
+    style={{ fontSize: '10px', fontWeight: 700, fill: '#047857' }}
+  />
+</Bar>
               </BarChart>
             </ResponsiveContainer>
           </div>

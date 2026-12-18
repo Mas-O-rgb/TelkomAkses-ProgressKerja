@@ -8,6 +8,10 @@ import ConfirmModal from '@/components/ConfirmModal';
 import { KeyRound } from 'lucide-react';
 import { ChangePasswordModal } from '@/components/ChangePasswordModal';
 
+import { useRouter } from 'next/navigation';
+
+import { usePathname } from 'next/navigation';
+
 interface HeaderProps {
   title: string;
   subtitle: string;
@@ -27,6 +31,10 @@ export default function Header({
   onLogout,
   onBack,
 }: HeaderProps) {
+  const pathname = usePathname();
+
+  const router = useRouter();
+
   const [isLogoutModalOpen, setIsLogoutModalOpen] = useState(false);
 
   // State di dalam komponen Header untuk mengontrol buka/tutup modal ubah password
@@ -82,6 +90,56 @@ export default function Header({
               </p>
             </div>
           </div>
+
+          {/* Bar tombol navigasi sementara untuk uji coba rumus v1 & v2 */}
+          {role === 'admin' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => router.push('/admin')}
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                pathname === '/admin'
+                  ? 'border-[#ED1E28] bg-[#ED1E28] text-white ring-2 ring-red-500/25 shadow-2xs'
+                  : 'border-red-200 bg-red-50/70 text-[#ED1E28] hover:bg-red-100'
+              }`}
+            >
+              {pathname === '/admin' && (
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+              )}
+              <span>Admin Utama</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => router.push('/admin-v1')}
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                pathname === '/admin-v1'
+                  ? 'border-[#ED1E28] bg-[#ED1E28] text-white ring-2 ring-red-500/25 shadow-2xs'
+                  : 'border-red-200 bg-red-50/70 text-[#ED1E28] hover:bg-red-100'
+              }`}
+            >
+              {pathname === '/admin-v1' && (
+                <span className="w-1.5 h-1.5 rounded-full  bg-emerald-400" />
+              )}
+              <span>Admin V1</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => router.push('/admin-v2')}
+              className={`px-2.5 py-1 text-[11px] font-semibold rounded-lg border transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                pathname === '/admin-v2'
+                  ? 'border-[#ED1E28] bg-[#ED1E28] text-white ring-2 ring-red-500/25 shadow-2xs'
+                  : 'border-red-200 bg-red-50/70 text-[#ED1E28] hover:bg-red-100'
+              }`}
+            >
+              {pathname === '/admin-v2' && (
+                <span className="w-1.5 h-1.5 rounded-full  bg-emerald-400" />
+              )}
+              <span>Admin V2</span>
+            </button>
+          </div>
+        )}
 
           {/* Tombol pemicu modal ubah password di area header/navbar */}
           <button
